@@ -1,3 +1,5 @@
+import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -5,13 +7,16 @@ from datetime import datetime, timedelta
 from django.conf import settings
 from django.core.cache import cache
 
-from .http import UpstreamError, get_json
+from .http import RateLimited, UpstreamError, get_json
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_CUSTOMER_URL = "https://customer-api.open-meteo.com/v1/forecast"
 FORECAST_CACHE_SECONDS = 30 * 60
 LOCATIONS_PER_REQUEST = 100
 PARALLEL_REQUESTS = 4
+RATE_LIMIT_BACKOFF_SECONDS = 1.5
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -72,11 +77,7 @@ def _fetch_chunk(points, start, hours):
         "start_hour": start.strftime("%Y-%m-%dT%H:%M"),
         "end_hour": (start + timedelta(hours=hours - 1)).strftime("%Y-%m-%dT%H:%M"),
     }
-    url = OPEN_METEO_URL
-    if settings.OPEN_METEO_API_KEY:
-        url = OPEN_METEO_CUSTOMER_URL
-        params["apikey"] = settings.OPEN_METEO_API_KEY
-    data = get_json(url, params)
+    data = _get_forecast(params)
     if isinstance(data, dict):
         if data.get("error"):
             raise UpstreamError(f"Weather service error: {data.get('reason')}")
@@ -84,6 +85,37 @@ def _fetch_chunk(points, start, hours):
     if len(data) != len(points):
         raise UpstreamError("Weather service returned the wrong number of locations")
     return [_parse(item["hourly"], start) for item in data]
+
+
+def _forecast_sources(params):
+    """(url, params) pairs to try in order: the proxy if configured, then Open-Meteo itself."""
+    sources = []
+    if settings.OPEN_METEO_PROXY_URL:
+        sources.append((settings.OPEN_METEO_PROXY_URL, params))
+    if settings.OPEN_METEO_API_KEY:
+        sources.append((OPEN_METEO_CUSTOMER_URL, {**params, "apikey": settings.OPEN_METEO_API_KEY}))
+    else:
+        sources.append((OPEN_METEO_URL, params))
+    return sources
+
+
+def _get_forecast(params):
+    # Open-Meteo throttles by IP and the free hosting IP is shared, so a 429 is
+    # retried once after a short pause and then the next source is tried.
+    error = None
+    for url, source_params in _forecast_sources(params):
+        for attempt in range(2):
+            try:
+                return get_json(url, source_params)
+            except RateLimited as exc:
+                error = exc
+                if attempt == 0:
+                    time.sleep(RATE_LIMIT_BACKOFF_SECONDS)
+            except UpstreamError as exc:
+                error = exc
+                break
+        logger.warning("Forecast source %s failed: %s", url, error)
+    raise error
 
 
 def _parse(hourly, start):

@@ -49,6 +49,9 @@ Backend, all optional in development:
 - `CORS_ALLOWED_ORIGINS` - comma separated origins of the frontend, default the Vite dev server.
 - `DJANGO_SSL_REDIRECT` - `true` by default when debug is off.
 - `OPEN_METEO_API_KEY` - a paid Open-Meteo key. Without it the free endpoint is used.
+- `OPEN_METEO_PROXY_URL` - optional URL of the forecast proxy (`frontend/api/forecast.js`, for
+  example `https://<your-frontend>.vercel.app/api/forecast`). It is tried first and Open-Meteo
+  directly is the fallback. Useful on shared hosting IPs that Open-Meteo rate limits.
 - `ROUTING_USER_AGENT` - User-Agent sent to the public APIs.
 
 Frontend:

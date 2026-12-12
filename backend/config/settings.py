@@ -91,3 +91,6 @@ ROUTING_USER_AGENT = os.environ.get("ROUTING_USER_AGENT", "weather-aware-truck-r
 # The free Open-Meteo API allows about 600 location lookups a minute. A paid key
 # switches to the customer endpoint with higher limits.
 OPEN_METEO_API_KEY = os.environ.get("OPEN_METEO_API_KEY", "")
+# Optional pass-through for the forecast endpoint (see frontend/api/forecast.js). It is
+# tried first, and the direct Open-Meteo endpoint is the fallback.
+OPEN_METEO_PROXY_URL = os.environ.get("OPEN_METEO_PROXY_URL", "")
